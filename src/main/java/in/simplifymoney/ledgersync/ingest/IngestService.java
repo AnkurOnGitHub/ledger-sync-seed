@@ -44,8 +44,11 @@ public final class IngestService {
             }
             parsed.add(p.get());
         }
-        List<NormalizedTxn> ledger = LedgerBuilder.build(parsed);
-        ledger.forEach(store::save);
+        // Build from every message ever seen, not only this file. A repeat adds
+        // nothing, and a transfer still pairs up if its halves arrive separately.
+        store.saveMessages(parsed);
+        List<NormalizedTxn> ledger = LedgerBuilder.build(store.messages());
+        store.replaceBuilt(ledger);
         return new Stats(messages.size(), ledger.size(), skipped);
     }
 

@@ -3,6 +3,7 @@ package in.simplifymoney.ledgersync.report;
 import in.simplifymoney.ledgersync.model.Category;
 import in.simplifymoney.ledgersync.model.Direction;
 import in.simplifymoney.ledgersync.model.NormalizedTxn;
+import in.simplifymoney.ledgersync.parse.ParsedTxn;
 import java.math.BigDecimal;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -16,7 +17,7 @@ import java.util.TreeSet;
  * summary() adds up each category separately, so transfers never count as
  * spending or income, and micro spends are rolled up into one line.
  *
- * reconciliation() has not been written at all.
+ * reconciliation() checks our ledger against the balances the bank stated.
  */
 public final class Reports {
 
@@ -73,8 +74,19 @@ public final class Reports {
         return doc;
     }
 
-    public static Map<String, Object> reconciliation(List<NormalizedTxn> ledger) {
-        throw new UnsupportedOperationException("reconciliation is not implemented");
+    public static Map<String, Object> reconciliation(List<NormalizedTxn> ledger,
+                                                     List<ParsedTxn> messages) {
+        List<Object> rows = Reconciler.check(ledger, messages).stream().map(g -> {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("account_last4", g.accountLast4());
+            r.put("occurred_at", g.seenAt().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+            r.put("amount", g.amount().toPlainString());
+            r.put("note", g.note());
+            return (Object) r;
+        }).toList();
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("discrepancies", rows);
+        return doc;
     }
 
     public static Map<Category, BigDecimal> byCategory(List<NormalizedTxn> ledger) {

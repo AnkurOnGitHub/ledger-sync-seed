@@ -3,6 +3,7 @@ package in.simplifymoney.ledgersync.store;
 import in.simplifymoney.ledgersync.model.Category;
 import in.simplifymoney.ledgersync.model.Direction;
 import in.simplifymoney.ledgersync.model.NormalizedTxn;
+import in.simplifymoney.ledgersync.parse.ParsedTxn;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,11 +78,72 @@ public final class SqlLedgerStore implements LedgerStore, AutoCloseable {
     }
 
     @Override
+    public void saveMessages(List<ParsedTxn> messages) {
+        inTransaction("could not save messages", () -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "MERGE INTO message(message_id, account_last4, occurred_at, direction,"
+                            + " amount, merchant, stated_balance) KEY(message_id)"
+                            + " VALUES (?,?,?,?,?,?,?)")) {
+                for (ParsedTxn m : messages) {
+                    ps.setString(1, m.sourceMessageId());
+                    ps.setString(2, m.accountLast4());
+                    ps.setString(3, m.occurredAt().toString());
+                    ps.setString(4, m.direction().name());
+                    ps.setBigDecimal(5, m.amount());
+                    ps.setString(6, m.merchant());
+                    ps.setBigDecimal(7, m.statedBalance());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+        });
+    }
+
+    @Override
+    public List<ParsedTxn> messages() {
+        List<ParsedTxn> out = new ArrayList<>();
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT account_last4, occurred_at, direction, amount, merchant,"
+                             + " stated_balance, message_id FROM message ORDER BY message_id")) {
+            while (rs.next()) {
+                BigDecimal balance = rs.getBigDecimal(6);
+                out.add(new ParsedTxn(rs.getString(1), OffsetDateTime.parse(rs.getString(2)),
+                        Direction.valueOf(rs.getString(3)), rs.getBigDecimal(4).setScale(2),
+                        rs.getString(5), balance == null ? null : balance.setScale(2),
+                        rs.getString(7)));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not read messages", e);
+        }
+        return out;
+    }
+
+    /** Old rows (no txn_key) are never touched here. */
+    @Override
+    public void replaceBuilt(List<NormalizedTxn> ledger) {
+        inTransaction("could not replace the ledger", () -> {
+            try (Statement st = conn.createStatement()) {
+                st.executeUpdate("DELETE FROM ledger WHERE txn_key IS NOT NULL");
+            }
+            for (NormalizedTxn t : ledger) insert(t, t.sourceMessageIds().get(0));
+        });
+    }
+
+    @Override
     public void save(NormalizedTxn t) {
+        try {
+            insert(t, null);
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not save " + t, e);
+        }
+    }
+
+    private void insert(NormalizedTxn t, String key) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
                 "INSERT INTO ledger(account_last4, occurred_at, direction, amount,"
-                        + " category, merchant, source_message_ids)"
-                        + " VALUES (?,?,?,?,?,?,?)")) {
+                        + " category, merchant, source_message_ids, txn_key)"
+                        + " VALUES (?,?,?,?,?,?,?,?)")) {
             ps.setString(1, t.accountLast4());
             ps.setString(2, t.occurredAt().toString());
             ps.setString(3, t.direction().name());
@@ -89,19 +151,50 @@ public final class SqlLedgerStore implements LedgerStore, AutoCloseable {
             ps.setString(5, t.category().name());
             ps.setString(6, t.merchant());
             ps.setString(7, String.join(",", t.sourceMessageIds()));
+            ps.setString(8, key);
             ps.executeUpdate();
+        }
+    }
+
+    private interface SqlWork {
+        void run() throws SQLException;
+    }
+
+    /** Everything in the block is saved, or none of it is. */
+    private void inTransaction(String problem, SqlWork work) {
+        try {
+            conn.setAutoCommit(false);
+            try {
+                work.run();
+                conn.commit();
+            } catch (SQLException | RuntimeException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
         } catch (SQLException e) {
-            throw new IllegalStateException("could not save " + t, e);
+            throw new IllegalStateException(problem, e);
         }
     }
 
     @Override
     public List<NormalizedTxn> all() {
+        return read("");
+    }
+
+    @Override
+    public List<NormalizedTxn> built() {
+        return read(" WHERE txn_key IS NOT NULL");
+    }
+
+    private List<NormalizedTxn> read(String where) {
         List<NormalizedTxn> out = new ArrayList<>();
         try (Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(
                      "SELECT account_last4, occurred_at, direction, amount, category,"
-                             + " merchant, source_message_ids FROM ledger ORDER BY occurred_at")) {
+                             + " merchant, source_message_ids FROM ledger" + where
+                             + " ORDER BY occurred_at, id")) {
             while (rs.next()) {
                 out.add(new NormalizedTxn(
                         rs.getString(1),

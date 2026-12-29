@@ -14,6 +14,7 @@ import java.nio.file.Path;
  *   migrate                  apply db/migration/*.sql
  *   ingest  <corpus.jsonl>   read a corpus into the ledger
  *   report  <out-dir>        write ledger.json, summary.json, reconciliation.json
+ *   trace   <message-id>     show the transaction a message produced
  */
 public final class App {
 
@@ -22,7 +23,8 @@ public final class App {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
-            System.err.println("usage: migrate | ingest <corpus.jsonl> | report <out-dir>");
+            System.err.println("usage: migrate | ingest <corpus.jsonl> | report <out-dir>"
+                    + " | trace <message-id>");
             System.exit(2);
         }
         Files.createDirectories(DB.getParent());
@@ -49,14 +51,26 @@ public final class App {
                 Path out = Path.of(args[1]);
                 Files.createDirectories(out);
                 try (SqlLedgerStore store = new SqlLedgerStore(DB)) {
-                    var ledger = store.all();
+                    store.migrate(MIGRATIONS);
+                    var ledger = store.built();
                     Files.writeString(out.resolve("ledger.json"),
                             Json.writePretty(Reports.ledgerDocument(ledger)));
                     Files.writeString(out.resolve("summary.json"),
                             Json.writePretty(Reports.summary(ledger)));
                     Files.writeString(out.resolve("reconciliation.json"),
-                            Json.writePretty(Reports.reconciliation(ledger)));
+                            Json.writePretty(Reports.reconciliation(ledger, store.messages())));
                     System.out.println("wrote 3 files to " + out);
+                }
+            }
+            case "trace" -> {
+                if (args.length < 2) throw new IllegalArgumentException("trace needs a message id");
+                try (SqlLedgerStore store = new SqlLedgerStore(DB)) {
+                    store.migrate(MIGRATIONS);
+                    var found = store.built().stream()
+                            .filter(t -> t.sourceMessageIds().contains(args[1])).toList();
+                    System.out.println(found.isEmpty()
+                            ? "no transaction came from " + args[1]
+                            : Json.writePretty(Reports.ledgerDocument(found)));
                 }
             }
             default -> {

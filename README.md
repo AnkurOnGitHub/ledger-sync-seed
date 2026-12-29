@@ -1,197 +1,112 @@
 # ledger-sync
 
-Scaffolding for the Simplify Money **Software Engineering Intern (Backend, Java)** take-home.
+Reads bank SMS and emails, and turns them into a ledger the user can trust.
+Built on the Simplify Money starter repository.
 
-Read this file completely before you write any code. Then read
-`fixtures/corpus-a.jsonl` — not all 500 lines, but enough of them that you stop
-being surprised.
+## Run it
 
-> **Do not open a pull request here.** Work in your own fork and submit by email.
-> PRs opened against this repository are closed automatically and are not seen
-> as part of your submission.
-
----
-
-## What this service is for
-
-Simplify Money tells a user where their money went. To do that, something has to
-read the bank SMS and bank emails sitting on their phone and turn them into a
-ledger the user can trust.
-
-This repository is that something, half-finished, with a live incident open
-against it.
-
----
-
-## What you are being asked to do, exactly
-
-**Input:** `fixtures/corpus-a.jsonl` — one JSON object per line, each a single
-SMS or email exactly as the phone uploaded it:
-
-```json
-{"message_id":"m-00004-9c11ae","channel":"sms","sender":"AD-HDFCBK-S",
- "received_at":"2026-07-04T07:19:00+05:30","device_id":"dev-3f1a90c47b21",
- "body":"Rs.5 debited from a/c **4821 on 04-07-26 at 07:19 to UPI/WATER CAN. Avl Bal: Rs.92,213.10. Not you? Call 18002586161"}
-```
-
-**Output:** three JSON files, written by `report <dir>`.
-
-### 1. `ledger.json` — one entry per real transaction
-
-```json
-{"transactions": [
-  {"account_last4":"4821","occurred_at":"2026-07-04T20:24:00+05:30",
-   "direction":"debit","amount":"2499.50","category":"SPEND",
-   "merchant":"AMAZON PAY","source_message_ids":["m-00087-1a2b3c","m-00089-77de01"]}
-]}
-```
-
-`occurred_at` is when the **bank says the transaction happened**, not when the
-message arrived. `amount` always carries two decimal places and is always
-positive — `direction` carries the sign. `source_message_ids` lists every
-message that evidences this one transaction; there is often more than one.
-
-### 2. `summary.json` — per-account totals
-
-```json
-{"accounts": {
-  "4821": {"spend":"87068.38","income":"101340.83",
-           "micro_count":52,"micro_total":"2357.51",
-           "transferred_out":"25000.00","transferred_in":"6000.00"}
-}}
-```
-
-### 3. `reconciliation.json` — anything your ledger cannot account for
-
-```json
-{"discrepancies": [
-  {"account_last4":"4821","occurred_at":"...","amount":"...","note":"..."}
-]}
-```
-
-We are not telling you how to find these, or whether there are any. Working out
-what "cannot account for" means here, and what in the data lets you check it, is
-part of the task.
-
----
-
-## The four categories
-
-Every transaction gets exactly one.
-
-| Category | What it means |
-|---|---|
-| `SPEND` | Money left the user and is gone |
-| `INCOME` | Money arrived and is theirs |
-| `MICRO` | A UPI debit of **₹100 or less**. Still spending, but reported as one rolled-up line rather than listed individually |
-| `TRANSFER` | One leg of the user moving their own money **between their own accounts**. Real — the money moved — but it is neither spending nor income, and counting it as either inflates both |
-
-`micro_total` is the sum of `MICRO`. `spend` is the sum of `SPEND` and does
-**not** include `MICRO` or `TRANSFER`. `income` likewise excludes `TRANSFER`.
-
----
-
-## Your checkpoint
-
-`fixtures/corpus-a-totals.json` gives you the expected transaction count, the
-opening and closing balance, and the category totals for each account. No
-row-level answers. Use it to check yourself.
-
-If your numbers do not match it, **say so and say why.** A submission whose
-numbers match because they were made to match is worse than one that does not
-match and explains itself. We can tell the difference, and we check.
-
----
-
-## Where the code is now
-
-```
-src/main/java/in/simplifymoney/ledgersync/
-  model/       RawMessage, NormalizedTxn, Category, Direction
-  json/        a small JSON reader/writer, so this builds with only a JDK
-  parse/       one parser per message format
-  ingest/      reads a corpus, saves what it finds
-  store/       the SQL ledger, and the document store you are going to add
-  report/      the three output documents
-  App.java     migrate | ingest | report
-  SelfCheck.java
-```
-
-Run it (needs a JDK, version 17 or newer — 17 and 21 both work; nothing else to install):
+You need Docker. One command starts MongoDB, reads corpus-a, writes the three
+files, copies the ledger to MongoDB and checks that both stores agree:
 
 ```bash
-./verify.sh                      # compile + run the pipeline, no network needed
-./gradlew test                   # the test suite (needs network once, for JUnit)
-./gradlew run --args="migrate"
-./gradlew run --args="ingest fixtures/corpus-a.jsonl"
+docker compose up --build
+```
+
+The three files appear in `submission/`.
+
+To run it on another corpus, use Java 17 or 21:
+
+```bash
+docker compose up -d mongo
+./gradlew run --args="ingest path/to/corpus.jsonl"
 ./gradlew run --args="report submission/"
 ```
 
-`./verify.sh` today prints 323 transactions where the totals file expects 257,
-and balances that are nowhere near what the banks state. That is the starting
-point, not a bug you have hit.
+The ledger keeps every message it has read. To start again with an empty ledger,
+delete the `data` folder and run `docker compose down -v`.
 
----
+| Command | What it does |
+|---|---|
+| `./gradlew test` | All tests. MongoDB tests are skipped if MongoDB is not running |
+| `./verify.sh` | Compile and check totals with only a JDK (`bash verify.sh` if it says permission denied) |
+| `./gradlew run --args="ingest <file>"` | Read a corpus. Safe to repeat |
+| `./gradlew run --args="report <dir>"` | Write the three files |
+| `./gradlew run --args="trace <message-id>"` | Show which transaction a message produced |
+| `./gradlew run --args="backfill"` | Copy SQL to MongoDB. Safe to repeat |
+| `./gradlew run --args="check"` | Name every difference between SQL and MongoDB |
+| `./gradlew run --args="measure"` | The examined and returned numbers below |
 
-## What is missing, in the order we would do it
+On Windows use `gradlew.bat`.
 
-1. **`EmailParser` is a stub.** Every email in the corpus is currently dropped.
-2. **`IciciSmsParser` reads one of the ICICI formats.** There is at least one
-   more in the corpus, falling straight through.
-3. **Nothing deduplicates.** `IngestService` saves one transaction per message.
-   One transaction is not one message.
-4. **Categories are decided from the direction alone.** No `MICRO`, no
-   `TRANSFER`.
-5. **`Reports.summary` adds up whatever it is given.** It does not roll micro
-   spends up and does not know a transfer is not spending.
-6. **`Reports.reconciliation` is not written.**
-7. **`DocumentStore`, `Backfill` and `ConsistencyChecker` are interfaces with no
-   implementation.** See below.
-8. **`incident/INC-2026-09-11.md` is open.** Start here — it will teach you more
-   about this codebase than reading it will.
+## Does it reconcile?
 
----
+Not fully, and this is on purpose.
 
-## The document store
+| | Expected | Produced |
+|---|---|---|
+| Transactions | 257 | 256 |
+| 4821 spend | 87068.38 | 79568.38 |
+| All other totals of 4821 | match | match |
+| All totals of 9075 | match | match |
 
-The ledger is moving off SQL onto a document store. **DynamoDB preferred,
-MongoDB fine** — your choice, and say why. It must run from your
-`docker compose up`.
+The difference is 7500.00 on account 4821. The bank balance is 7500.00 lower than
+our transactions explain, between 11:53 and 17:06 on 29 July 2026. No message in
+the corpus explains it. It is in `reconciliation.json`. I did not add a
+transaction for it, because no message proves what it was.
 
-`DocumentStore` declares the only three queries this service makes:
+The card 3310 is not checked, because its messages show a limit, not a balance.
 
-1. one account's transactions for one month, newest first
-2. running totals per category for an account
-3. given a message id, which transaction did it produce
+## How it works
 
-Design your documents so the engine serves these directly. We are not going to
-tell you what a document should look like — that decision is the exercise.
+1. **Parse.** Each message is read alone: account, time, direction, amount, balance.
+2. **Keep.** What it said is saved once per message id.
+3. **Build.** The ledger is rebuilt from all saved messages. The same messages
+   always give the same ledger, in any order.
+4. **Report and reconcile.** Totals, and every balance the bank stated.
 
-For each of the three, **report how many items the engine examined versus how
-many it returned, at 100,000 transactions.** DynamoDB gives you `ScannedCount`
-and `Count`; MongoDB gives you `totalDocsExamined` and `nReturned`. Put the six
-numbers in your README.
+## Document model
 
-Then:
+MongoDB, database `ledger`.
 
-- **`Backfill`** moves what is already in SQL across. Two things to know: the
-  SQL store has been running without a uniqueness guarantee for a long time, and
-  this will be run more than once, including after a partial failure.
-- **`ConsistencyChecker`** proves the two stores agree and names precisely where
-  they do not. We will run yours against a document store we have deliberately
-  altered. It has to find what we changed. A checker that compares row counts
-  will not.
+`transactions`, one document per transaction:
 
----
+```
+{ _id: "<first message id>", account: "4821", month: "2026-07", occurredAt: <date>,
+  direction: "DEBIT", amount: Decimal128, category: "SPEND", merchant: "...",
+  messageIds: ["...", "..."] }
+```
 
-## Rules
+- Index `account, month, occurredAt (newest first)` serves query 1, already sorted.
+- Unique index `messageIds` serves query 3. It also stops one message from
+  belonging to two transactions.
 
-- `model/NormalizedTxn.java`, `model/Category.java` and
-  `src/test/.../NormalizedTxnContractTest.java` are **frozen**. Do not edit
-  them. Everything behind them is yours.
-- Java. Any framework, or none — say why in your decision log.
-- Real commit history. Not one squashed commit.
-- If something in here is wrong or unclear, **email us**. Guessing when you
-  could have asked is a worse signal than asking.
+`account_totals`, one document per account, serves query 2:
 
-`talent.acquisition@simplifymoney.in`
+```
+{ _id: "4821", totals: { SPEND: ..., INCOME: ..., MICRO: ..., TRANSFER: ... } }
+```
+
+### Examined and returned, at 100,000 transactions
+
+| Query | Examined | Returned |
+|---|---|---|
+| 1. One account, one month | 2976 | 2976 |
+| 2. Category totals of an account | 1 | 1 |
+| 3. Message id to transaction | 1 | 1 |
+
+These are `totalDocsExamined` and `nReturned` from MongoDB.
+
+## Unfinished and known limits
+
+- Old SQL rows are copied with the amount and category they already had. The old
+  92,213.10 water can row is one of them. Its message is not in the data, so the
+  right amount cannot be proved. Some small old UPI rows are still SPEND, not MICRO.
+- Old rows with the same account, minute, direction, amount and merchant are merged.
+  Two real payments like that would become one, because old rows have no balance.
+- A transfer is found only when both halves are in the data, with the same amount
+  and name, within 5 minutes. If one half is missing, it stays SPEND or INCOME.
+- A transaction and its totals are saved in two steps. If the process stops between
+  them, the totals are wrong until `backfill` runs again. `check` reports this.
+- `backfill` does not delete extra documents. `check` names them.
+
+See also [DECISIONS.md](DECISIONS.md) and [incident/NOTE.md](incident/NOTE.md).

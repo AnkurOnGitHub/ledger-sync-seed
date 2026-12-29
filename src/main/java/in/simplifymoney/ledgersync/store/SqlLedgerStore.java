@@ -188,6 +188,11 @@ public final class SqlLedgerStore implements LedgerStore, AutoCloseable {
         return read(" WHERE txn_key IS NOT NULL");
     }
 
+    /** Old rows that no message we hold can explain. They can contain repeats. */
+    public List<NormalizedTxn> legacy() {
+        return read(" WHERE txn_key IS NULL");
+    }
+
     private List<NormalizedTxn> read(String where) {
         List<NormalizedTxn> out = new ArrayList<>();
         try (Statement st = conn.createStatement();

@@ -9,17 +9,10 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The document store the ledger is moving to. NOT IMPLEMENTED - this is yours.
+ * The document store the ledger is moving to. See MongoDocumentStore.
  *
- * These three methods are the only access patterns this service has. Design
- * your documents so the engine can serve them directly. We are not going to
- * tell you what the documents should look like; that decision is the point of
- * the exercise.
- *
- * For each method your submission must report, at 100,000 transactions, how
- * many items the engine EXAMINED versus how many it RETURNED. Both DynamoDB
- * (ScannedCount vs Count) and MongoDB (totalDocsExamined vs nReturned) give you
- * this directly. Put the numbers in your README.
+ * The first three methods are the only queries this service makes. The last two
+ * are for the backfill and the consistency checker.
  */
 public interface DocumentStore {
 
@@ -32,5 +25,17 @@ public interface DocumentStore {
     /** Q3: which transaction, if any, did this message produce? */
     Optional<NormalizedTxn> byMessageId(String messageId);
 
+    /** Saving the same transaction again changes nothing. */
     void save(NormalizedTxn txn);
+
+    /** Work the category totals out again from the transactions. */
+    default void rebuildTotals() {}
+
+    /** Every document as it is stored, or empty if this store cannot list them. */
+    default Optional<List<Stored>> scan() {
+        return Optional.empty();
+    }
+
+    /** One stored document. If it cannot be read, txn is null and problem says why. */
+    record Stored(String id, NormalizedTxn txn, String problem) {}
 }

@@ -8,12 +8,6 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * ICICI Bank SMS.
- *
- * shape. There is at least one other ICICI format in the corpus that falls
- * straight through and is lost. Finish this.
- */
 public final class IciciSmsParser implements MessageParser {
 
     public static final String SENDER = "VM-ICICIB-T";
